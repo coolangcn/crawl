@@ -14,6 +14,13 @@ os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
 async def download_pdf(session, url, filename, semaphore, max_retries=3):
     """异步下载 PDF 的函数"""
+    # 检查文件是否已存在
+    filepath = os.path.join(DOWNLOAD_DIR, filename)
+    if os.path.exists(filepath):
+        file_size = os.path.getsize(filepath)
+        print(f"⏭️ 文件已存在 ({file_size} bytes)，跳过下载: {filename}")
+        return True
+    
     async with semaphore:
         headers = {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -39,7 +46,6 @@ async def download_pdf(session, url, filename, semaphore, max_retries=3):
                 
                 async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=60, connect=30)) as response:
                     if response.status == 200:
-                        filepath = os.path.join(DOWNLOAD_DIR, filename)
                         async with aiofiles.open(filepath, mode='wb') as f:
                             await f.write(await response.read())
                         print(f"✅ 下载成功: {filename}")
@@ -106,9 +112,8 @@ async def main():
                         
                         # 跳过空文本或过短的文本
                         if parent_text and len(parent_text) >= 2:
-                            # 将中文转换为拼音
-                            pinyin_list = lazy_pinyin(parent_text)
-                            pinyin_text = ''.join(pinyin_list)
+                            # 直接使用span的id作为拼音
+                            pinyin_text = span_id
                             
                             print(f"📋 找到span id='{span_id}', 父元素文本: '{parent_text}', 拼音: '{pinyin_text}'")
                             
@@ -171,7 +176,35 @@ async def main():
             pdf_links.append((pdf_url, pdf_filename))
             print(f"🔍 添加 PDF 到下载列表: {pdf_url} -> {pdf_filename}")
     
-    print(f"🔍 发现 {len(pdf_links)} 个 PDF 文件，准备下载...")
+    # 预处理：检查文件存在状态
+    print(f"🔍 发现 {len(pdf_links)} 个 PDF 文件")
+    
+    # 过滤出需要下载的文件（不存在的）
+    files_to_download = []
+    existing_files = []
+    
+    for url, name in pdf_links:
+        filepath = os.path.join(DOWNLOAD_DIR, name)
+        if not os.path.exists(filepath):
+            files_to_download.append((url, name))
+        else:
+            file_size = os.path.getsize(filepath)
+            existing_files.append((name, file_size))
+    
+    print(f"📁 已存在 {len(existing_files)} 个文件，需要下载 {len(files_to_download)} 个文件")
+    
+    if existing_files:
+        print("\n已存在的文件:")
+        for name, size in existing_files[:10]:  # 只显示前10个
+            print(f"  ⏭️ {name} ({size} bytes)")
+        if len(existing_files) > 10:
+            print(f"  ... 等{len(existing_files) - 10}个文件")
+    
+    if not files_to_download:
+        print("\n✅ 所有文件都已存在，无需下载")
+        return
+    
+    print(f"\n🔍 准备下载 {len(files_to_download)} 个文件...")
 
     # 2. 使用 aiohttp 串行下载 (避免被拦截)
     # 创建信号量，限制并发请求数量为1（串行下载）
@@ -181,22 +214,63 @@ async def main():
         success_count = 0
         fail_count = 0
         
-        for idx, (url, name) in enumerate(pdf_links, 1):
-            print(f"\n📥 [{idx}/{len(pdf_links)}] 正在下载: {name}")
+        for idx, (url, name) in enumerate(files_to_download, 1):
+            print(f"\n📥 [{idx}/{len(files_to_download)}] 正在下载: {name}")
             result = await download_pdf(session, url, name, semaphore)
             
             if result:
                 success_count += 1
             else:
                 fail_count += 1
-            
+                
+                # 尝试拼音推测
+                if 'upload/' in url:
+                    # 提取中文国家名称
+                    chinese_name = name[:-4]  # 移除 .pdf 后缀
+                    
+                    # 生成不同的拼音格式
+                    pinyin_variations = []
+                    
+                    # 标准拼音
+                    standard_pinyin = ''.join(lazy_pinyin(chinese_name))
+                    pinyin_variations.append(standard_pinyin)
+                    
+                    # 尝试简化拼音（去掉中间部分）
+                    if len(standard_pinyin) > 8:
+                        # 比如 乌兹别克斯坦 -> wuzibieke
+                        simplified = standard_pinyin[:4] + standard_pinyin[-4:]
+                        pinyin_variations.append(simplified)
+                        
+                        # 尝试更短的版本
+                        very_simplified = standard_pinyin[:3] + standard_pinyin[-3:]
+                        pinyin_variations.append(very_simplified)
+                    
+                    # 尝试不同的拼音格式
+                    print(f"🔍 尝试拼音推测: {chinese_name}")
+                    
+                    for variation in pinyin_variations:
+                        if variation != standard_pinyin:  # 跳过已经尝试过的标准拼音
+                            # 构造新的URL
+                            new_url = f"http://www.mofcom.gov.cn/dl/gbdqzn/upload/{variation}.pdf"
+                            print(f"  尝试: {new_url}")
+                            
+                            # 下载
+                            new_result = await download_pdf(session, new_url, name, semaphore)
+                            
+                            if new_result:
+                                success_count += 1
+                                fail_count -= 1  # 减去之前的失败计数
+                                print(f"✅ 拼音推测成功!")
+                                break
+        
             # 每次下载后添加随机延迟，避免被检测为爬虫
-            if idx < len(pdf_links):
+            if idx < len(files_to_download):
                 delay = random.uniform(3, 8)
                 print(f"⏳ 等待 {delay:.1f} 秒后继续...")
                 await asyncio.sleep(delay)
         
         print(f"\n📊 下载完成: 成功 {success_count} 个, 失败 {fail_count} 个")
+        print(f"📁 总计: 已存在 {len(existing_files)} 个, 新下载 {success_count} 个, 失败 {fail_count} 个")
 
 if __name__ == "__main__":
     asyncio.run(main())

@@ -5,6 +5,7 @@ import urllib.parse
 import os
 import json
 import time
+import pinyin
 
 async def download_pdf_with_session(country_name, country_pinyin, output_dir, max_retries=3):
     base_url = "https://odsc.chinamerger.com"
@@ -201,22 +202,61 @@ async def download_pdf_with_session(country_name, country_pinyin, output_dir, ma
     
     return False
 
+async def extract_countries():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=False)
+        context = await browser.new_context()
+        page = await context.new_page()
+        
+        try:
+            print(f"🔍 访问首页...")
+            await page.goto("https://odsc.chinamerger.com/area/list", wait_until="networkidle", timeout=30000)
+            await page.wait_for_timeout(3000)
+            
+            print(f"\n🔍 提取国家元素...")
+            countries = await page.query_selector_all('.country')
+            
+            print(f"✅ 找到 {len(countries)} 个国家元素")
+            
+            country_list = []
+            
+            for country in countries:
+                text = await country.text_content()
+                if text and text.strip():
+                    country_name = text.strip()
+                    # 实时生成拼音
+                    country_pinyin = pinyin.get(country_name, format='strip', delimiter='')
+                    country_list.append((country_name, country_pinyin))
+                    print(f"  📍 {country_name} -> {country_pinyin}")
+            
+            await browser.close()
+            return country_list
+            
+        except Exception as e:
+            print(f"❌ 提取国家失败: {e}")
+            await browser.close()
+            return []
+
 async def batch_download_with_session():
-    with open('country_pinyin_mapping.json', 'r', encoding='utf-8') as f:
-        country_mapping = json.load(f)
+    # 直接从页面提取国家列表
+    country_list = await extract_countries()
+    
+    if not country_list:
+        print(f"❌ 无法提取国家列表")
+        return
     
     output_dir = "downloads"
     os.makedirs(output_dir, exist_ok=True)
     
-    print(f"📁 输出目录: {output_dir}")
-    print(f"📊 总共需要下载 {len(country_mapping)} 个国家的PDF文件\n")
+    print(f"\n📁 输出目录: {output_dir}")
+    print(f"📊 总共需要下载 {len(country_list)} 个国家的PDF文件\n")
     
     success_count = 0
     fail_count = 0
     
-    for i, (country_name, country_pinyin) in enumerate(country_mapping.items(), 1):
+    for i, (country_name, country_pinyin) in enumerate(country_list, 1):
         print(f"\n{'='*60}")
-        print(f"📊 进度: {i}/{len(country_mapping)} - {country_name}")
+        print(f"📊 进度: {i}/{len(country_list)} - {country_name}")
         print(f"{'='*60}")
         
         success = await download_pdf_with_session(country_name, country_pinyin, output_dir)
