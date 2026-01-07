@@ -6,6 +6,8 @@ import os
 import json
 import time
 import pinyin
+from datetime import datetime
+from db_utils import db_utils
 
 async def download_pdf_with_session(country_name, country_pinyin, output_dir, max_retries=3):
     base_url = "https://odsc.chinamerger.com"
@@ -95,6 +97,29 @@ async def download_pdf_with_session(country_name, country_pinyin, output_dir, ma
                                                 print(f"✅ {country_name} - 下载成功 ({len(pdf_content)} bytes)")
                                                 print(f"   文件已保存到: {save_path}")
                                                 
+                                                # 数据入库
+                                                spider_data = {
+                                                    'title': country_name,
+                                                    'date': datetime.now().date(),
+                                                    'url': new_page.url,
+                                                    'category': '中国并购公会',
+                                                    'secondary_category': '国家风险报告',
+                                                    'page_no': 1,
+                                                    'content_plain': '',
+                                                    'content_rich': '',
+                                                    'status': 0,
+                                                    'remark': '',
+                                                    'pdf_filename': f"{country_name}.pdf",
+                                                    'pdf_path': save_path,
+                                                    'create_by': 'spider',
+                                                    'create_time': datetime.now()
+                                                }
+                                                
+                                                if db_utils.insert_spider_data(spider_data):
+                                                    print(f"✅ 数据入库成功: {country_name}")
+                                                else:
+                                                    print(f"❌ 数据入库失败: {country_name}")
+                                                
                                                 await browser.close()
                                                 return True
                                             else:
@@ -170,6 +195,29 @@ async def download_pdf_with_session(country_name, country_pinyin, output_dir, ma
                                                     print(f"✅ {country_name} - 下载成功 ({len(pdf_content)} bytes)")
                                                     print(f"   文件名: {file_name}")
                                                     print(f"   文件已保存到: {save_path}")
+                                                    
+                                                    # 数据入库
+                                                    spider_data = {
+                                                        'title': country_name,
+                                                        'date': datetime.now().date(),
+                                                        'url': new_page.url,
+                                                        'category': '中国并购公会',
+                                                        'secondary_category': '国家风险报告',
+                                                        'page_no': 1,
+                                                        'content_plain': '',
+                                                        'content_rich': '',
+                                                        'status': 0,
+                                                        'remark': '',
+                                                        'pdf_filename': f"{country_name}.pdf",
+                                                        'pdf_path': save_path,
+                                                        'create_by': 'spider',
+                                                        'create_time': datetime.now()
+                                                    }
+                                                    
+                                                    if db_utils.insert_spider_data(spider_data):
+                                                        print(f"✅ 数据入库成功: {country_name}")
+                                                    else:
+                                                        print(f"❌ 数据入库失败: {country_name}")
                                                     
                                                     await browser.close()
                                                     return True

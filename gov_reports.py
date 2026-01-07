@@ -4,9 +4,11 @@ import os
 import random
 import aiohttp
 import aiofiles
+from datetime import datetime
 from crawl4ai import AsyncWebCrawler
 from bs4 import BeautifulSoup
 from pypinyin import lazy_pinyin
+from db_utils import db_utils
 
 # 存放 PDF 的目录
 DOWNLOAD_DIR = "./gov_reports"
@@ -49,6 +51,30 @@ async def download_pdf(session, url, filename, semaphore, max_retries=3):
                         async with aiofiles.open(filepath, mode='wb') as f:
                             await f.write(await response.read())
                         print(f"✅ 下载成功: {filename}")
+                        
+                        # 数据入库
+                        spider_data = {
+                            'title': filename[:-4],  # 去掉.pdf后缀
+                            'date': datetime.now().date(),
+                            'url': url,
+                            'category': '商务部国别指南',
+                            'secondary_category': 'PDF文档',
+                            'page_no': 1,
+                            'content_plain': '',
+                            'content_rich': '',
+                            'status': 0,
+                            'remark': '',
+                            'pdf_filename': filename,
+                            'pdf_path': filepath,
+                            'create_by': 'spider',
+                            'create_time': datetime.now()
+                        }
+                        
+                        if db_utils.insert_spider_data(spider_data):
+                            print(f"✅ 数据入库成功: {filename}")
+                        else:
+                            print(f"❌ 数据入库失败: {filename}")
+                        
                         return True
                     else:
                         print(f"❌ 下载失败 ({response.status}): {url}")
